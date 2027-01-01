@@ -695,7 +695,7 @@
         el.textContent = b.questionNum + ' 题 · 题目包' + (tOk ? '已缓存' : '未缓存') + ' · 配图数检查中…';
       }
     });
-    // 首页横幅状态更新
+    // 首页横幅已移除（此处保留空值保护，兼容任何残留的 DOM）
     var bannerSub = $('m-home-cache-sub');
     var dot = $('m-home-dot');
     if (bannerSub) {
@@ -748,24 +748,27 @@
       btn.onclick = function (e) { e.preventDefault(); e.stopPropagation(); closeMobileDrawerIfAny(); openPackModal(); };
       sideNav.appendChild(btn);
     }
-    // 2. 手机底部快捷栏也加不了太多项（现有 4 项），在首页顶部加一张醒目的离线管理横幅
-    var homePanel = $('panel-overview') || document.querySelector('#view-home .home-hero') && document.querySelector('#view-home');
-    var anchorEl = document.querySelector('.home-hero');
-    if (anchorEl && anchorEl.parentNode && !$('m-offline-banner')) {
-      var b = document.createElement('div');
-      b.id = 'm-offline-banner';
-      b.className = 'm-offline-banner';
-      b.innerHTML =
-        '<div class="m-offline-banner-main">' +
-          '<div class="m-offline-banner-title"><span class="m-dot" id="m-home-dot"></span><span id="m-home-cache-title">离线题库与手机备份</span></div>' +
-          '<div class="m-offline-banner-sub" id="m-home-cache-sub">正在检查本机离线缓存状态…</div>' +
+    // 2. 首页不再放“离线题库与手机备份”横幅（避免占首页版面）；若旧页面热替换 DOM 残留则顺手移除
+    var oldBanner = $('m-offline-banner');
+    if (oldBanner && oldBanner.parentNode) oldBanner.parentNode.removeChild(oldBanner);
+
+    // 2b. 在学习设置弹窗里提供「离线包与备份」入口（放在清空记录按钮上方）
+    var clearBtn = $('q-clear');
+    if (clearBtn && !$('m-btn-pack-in-settings')) {
+      var grp = document.createElement('div');
+      grp.className = 'setting-group';
+      grp.id = 'm-settings-pack-group';
+      grp.innerHTML =
+        '<div class="switch-row">' +
+          '<div class="switch-copy"><b>离线题库与手机备份</b><span>下载 5 科离线包与配图，导出或恢复学习进度</span></div>' +
+          '<button type="button" class="btn soft" id="m-btn-pack-in-settings">管理</button>' +
         '</div>';
-      var rightBtn = document.createElement('button');
-      rightBtn.type = 'button'; rightBtn.className = 'btn soft';
-      rightBtn.textContent = '管理离线包与备份';
-      rightBtn.onclick = openPackModal;
-      b.appendChild(rightBtn);
-      anchorEl.parentNode.insertBefore(b, anchorEl.nextSibling);
+      clearBtn.parentNode.parentNode.insertBefore(grp, clearBtn.parentNode);
+      grp.querySelector('#m-btn-pack-in-settings').onclick = function () {
+        var closeBtn = document.querySelector('#settings-modal [data-close="settings-modal"]');
+        if (closeBtn) closeBtn.click(); else if ($('settings-modal')) $('settings-modal').hidden = true;
+        openPackModal();
+      };
     }
     // 3. 统计页「学习数据本地备份」卡片上方加提示按钮，方便用户顺手找到
     var exportBtn = $('btn-export-data');

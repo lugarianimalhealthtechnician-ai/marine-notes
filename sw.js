@@ -6,7 +6,7 @@
  * 任何缓存中保存的都是密文，不存明文题目。
  */
 
-const SHELL_CACHE = 'marine-shell-f2b5bd7b3bff1f';
+const SHELL_CACHE = 'marine-shell-ee25e14082f600';
 const DATA_CACHE = 'marine-data-cache-v1';
 const IMG_CACHE = 'marine-img-cache-v1';
 

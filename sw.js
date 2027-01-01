@@ -6,7 +6,7 @@
  * 任何缓存中保存的都是密文，不存明文题目。
  */
 
-const SHELL_CACHE = 'marine-shell-931fef88cf4cca';
+const SHELL_CACHE = 'marine-shell-f2b5bd7b3bff1f';
 const DATA_CACHE = 'marine-data-cache-v1';
 const IMG_CACHE = 'marine-img-cache-v1';
 
@@ -127,7 +127,8 @@ self.addEventListener('message', (event) => {
 function fetchWithTimeout(req, ms) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
-  return fetch(req, { signal: ctrl.signal }).finally(() => clearTimeout(t));
+  // no-cache：联网时强制向服务器重新验证，避免 Pages 默认 HTTP 缓存把旧 JS/HTML 再发回来；断网/超时自动走 catch 回退缓存
+  return fetch(req, { cache: 'no-cache', signal: ctrl.signal }).finally(() => clearTimeout(t));
 }
 
 self.addEventListener('fetch', (event) => {

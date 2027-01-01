@@ -215,6 +215,77 @@
     }
   }
 
+  /* ---------------- 外壳热更新：联网检查新 SW，接管后平滑刷新一次（不清题库/图片缓存与进度） ---------------- */
+  var swUpdateWatchBound = false;
+  var lastSwUpdateCheck = 0;
+  function bindSWUpdateWatcher(reg) {
+    if (swUpdateWatchBound || !reg || !('serviceWorker' in navigator)) return;
+    swUpdateWatchBound = true;
+    var hadControllerAtBind = !!navigator.serviceWorker.controller;
+    var initialClaimDone = hadControllerAtBind;
+    var reloadScheduled = false;
+
+    function requestSmoothReload() {
+      if (reloadScheduled) return;
+      try {
+        var lastTs = Number(sessionStorage.getItem('__m_sw_reload_ts__') || 0);
+        if (Date.now() - lastTs < 90000) return; // 90 秒内最多因 SW 升级自动刷新一次，防循环
+      } catch (e) {}
+      reloadScheduled = true;
+      var doReload = function () {
+        try { sessionStorage.setItem('__m_sw_reload_ts__', String(Date.now())); } catch (e) {}
+        location.reload();
+      };
+      // 若正在未交卷模拟考中则不打扰，新外壳已写入缓存，下次冷启动自然生效
+      try {
+        if (window.__yktV2Debug && window.__yktV2Debug.getState) {
+          var cur = window.__yktV2Debug.getState();
+          if (cur && cur.ses && cur.ses.exam && !cur.ses.submitted) {
+            try { showToast('新版本已就绪，本次考试结束后自动生效'); } catch (e) {}
+            reloadScheduled = false;
+            return;
+          }
+        }
+      } catch (e) {}
+      try { showToast('已自动更新到最新版本，正在刷新…'); } catch (e) {}
+      var done = false;
+      var finish = function () { if (!done) { done = true; doReload(); } };
+      setTimeout(finish, 1200);
+      try {
+        if (window.__YKT_M_FLUSH) Promise.resolve(window.__YKT_M_FLUSH()).then(finish, finish);
+        else setTimeout(finish, 150);
+      } catch (e) { finish(); }
+    }
+
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      pushKeyToSW();
+      // 首次安装时从“无 controller”变为“有 controller”属于初次接管，不触发刷新；之后每次换代接管才平滑刷新
+      if (!initialClaimDone) { initialClaimDone = true; hadControllerAtBind = true; return; }
+      hadControllerAtBind = true;
+      requestSmoothReload();
+    });
+
+    var kickUpdate = function (force) {
+      var now = Date.now();
+      if (!force && now - lastSwUpdateCheck < 60000) return;
+      lastSwUpdateCheck = now;
+      try { reg.update().catch(function () {}); } catch (e) {}
+    };
+    reg.addEventListener('updatefound', function () {
+      var nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener('statechange', function () {
+        if (nw.state === 'activated') pushKeyToSW();
+      });
+    });
+    // 切回前台或恢复联网时主动拉一次 sw.js 更新检查（60 秒节流）
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') kickUpdate(false);
+    });
+    window.addEventListener('online', function () { kickUpdate(true); });
+    setTimeout(function () { kickUpdate(true); }, 2500);
+  }
+
   var swCtrlWaitPromise = null;
   function ensureSWControl() {
     if (!('serviceWorker' in navigator)) return Promise.resolve(false);
@@ -222,6 +293,7 @@
     swCtrlWaitPromise = (async function () {
       try {
         SW_REG = await navigator.serviceWorker.register('./sw.js');
+        bindSWUpdateWatcher(SW_REG);
         await Promise.race([
           navigator.serviceWorker.ready,
           new Promise(function (_, rej) { setTimeout(function () { rej(new Error('sw-ready-timeout')); }, 10000); })

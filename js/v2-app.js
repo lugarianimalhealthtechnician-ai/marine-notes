@@ -86,6 +86,79 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
     return store;
   }
   bs = bankStore(bank.bankId);
+  if (!st.seqPos || typeof st.seqPos !== 'object' || Array.isArray(st.seqPos)) st.seqPos = {};
+
+  // ===== Sequential practice position memory (per bank & per scope, persisted in st.seqPos) =====
+  function seqScopeMap(create) {
+    const bid = bank.bankId;
+    if (!st.seqPos[bid] && create) st.seqPos[bid] = {};
+    return st.seqPos[bid] || null;
+  }
+  function seqBookmark(scopeKey) {
+    if (!scopeKey) return null;
+    const m = seqScopeMap(false);
+    const it = m ? m[scopeKey] : null;
+    if (!it || typeof it !== 'object' || typeof it.qid !== 'string') return null;
+    return bank.questions[it.qid] ? it : null;
+  }
+  function seqSaveCurrent() {
+    if (!ses || ses.exam || !ses.seqKey) return;
+    const qid = ses.qids[ses.idx];
+    if (!qid) return;
+    const m = seqScopeMap(true);
+    const prev = m[ses.seqKey];
+    if (prev && prev.qid === qid && prev.idx === ses.idx) return;
+    m[ses.seqKey] = { qid: qid, idx: ses.idx, ts: Date.now() };
+    const keys = Object.keys(m);
+    if (keys.length > 300) {
+      keys.map(k => ({ k: k, ts: Number((m[k] && m[k].ts) || 0) })).sort((a, b) => a.ts - b.ts).slice(0, keys.length - 300).forEach(x => { delete m[x.k]; });
+    }
+    persist();
+  }
+  function seqResumeIndex(list, scopeKey) {
+    const bm = seqBookmark(scopeKey);
+    if (!bm || !list.length) return 0;
+    const byId = list.indexOf(bm.qid);
+    if (byId >= 0) return byId;
+    return Math.max(0, Math.min(list.length - 1, Number(bm.idx) || 0));
+  }
+  function seqResetScope(scopeKey) {
+    const m = seqScopeMap(false);
+    if (m) delete m[scopeKey];
+    persist();
+  }
+  function syncSeqResumeUI(ids) {
+    const btn = $('q-all');
+    if (!btn) return;
+    const allList = Array.isArray(ids) ? ids.filter(id => !isQHidden(id)) : allIds().filter(id => !isQHidden(id));
+    const bm = seqBookmark('all');
+    let posNum = 0;
+    if (bm && allList.length) {
+      const p = allList.indexOf(bm.qid);
+      posNum = p >= 0 ? p + 1 : Math.max(1, Math.min(allList.length, Number(bm.idx) + 1 || 1));
+    }
+    btn.innerHTML = '<svg class="svg-icon"><use href="#i-chapters"/></svg>' + (posNum > 1 ? '继续顺序练习' : '顺序练习');
+    let bar = $('seq-resume-bar');
+    if (!bar) {
+      const host = btn.closest('.hero-actions');
+      const parent = (host && host.parentNode) || btn.parentNode;
+      bar = document.createElement('div');
+      bar.id = 'seq-resume-bar';
+      bar.style.cssText = 'margin-top:11px;font-size:12px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;position:relative;z-index:1';
+      bar.innerHTML = '<span id="seq-resume-text"></span><button type="button" id="q-all-restart" style="background:transparent;border:0;padding:0;color:var(--brand);font-weight:600;font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:3px">从第 1 题开始</button>';
+      if (host && host.nextSibling) parent.insertBefore(bar, host.nextSibling);
+      else parent.appendChild(bar);
+      bar.querySelector('#q-all-restart').onclick = () => {
+        const m = seqScopeMap(false);
+        if (m && m.all) delete m.all;
+        persist();
+        startSession(allIds(), '全部顺序练习', false, { seqKey: 'all' });
+        toast('已从第 1 题重新开始顺序练习（历史做题记录保留）');
+      };
+    }
+    bar.hidden = !(posNum > 1);
+    if (posNum > 1) $('seq-resume-text').textContent = '已记到第 ' + posNum + ' / ' + allList.length + ' 题，点顺序练习直接接着刷';
+  }
 
   function hydrateImgs(el) {
     el.querySelectorAll('img[src^="ykt-img://"]').forEach(im => {
@@ -315,6 +388,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
     renderCatalogSelect();
     if (currentNav === 'chapters') renderChapters();
     if (currentNav === 'catalog') renderCatTree();
+    syncSeqResumeUI(ids);
     applyTheme();
   }
   function renderChapters() {
@@ -330,12 +404,21 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
       const c = row.chapter;
       const cs = statsOf(c.qids);
       const pct = c.count ? Math.round(cs.done * 100 / c.count) : 0;
-      return `<button class="chapter-row" data-ch="${row.index}"><div><div class="chapter-name">${esc(c.name)}</div><div class="chapter-meta">共 ${c.count} 题 · 已练 ${cs.done} · 错题 ${cs.wrong}</div></div><div class="chapter-progress"><div class="bar"><i style="width:${pct}%"></i></div><span class="chapter-pct">${pct}%</span></div><svg class="svg-icon chapter-arrow"><use href="#i-arrow"/></svg></button>`;
+      const chKey = 'ch:' + String(c.id != null ? c.id : row.index);
+      const bm = seqBookmark(chKey);
+      let lastTxt = '';
+      if (bm) {
+        const vis = c.qids.filter(id => !isQHidden(id));
+        const vi = vis.indexOf(bm.qid);
+        if (vi >= 0) lastTxt = ' · 上次刷到第 ' + (vi + 1) + ' 题';
+      }
+      return `<button class="chapter-row" data-ch="${row.index}"><div><div class="chapter-name">${esc(c.name)}</div><div class="chapter-meta">共 ${c.count} 题 · 已练 ${cs.done} · 错题 ${cs.wrong}${lastTxt}</div></div><div class="chapter-progress"><div class="bar"><i style="width:${pct}%"></i></div><span class="chapter-pct">${pct}%</span></div><svg class="svg-icon chapter-arrow"><use href="#i-arrow"/></svg></button>`;
     }).join('');
     $('ch-list').querySelectorAll('[data-ch]').forEach(el => {
       el.onclick = () => {
-        const c = bank.chapters[Number(el.dataset.ch)];
-        startSession(c.qids, c.name, false);
+        const idx = Number(el.dataset.ch);
+        const c = bank.chapters[idx];
+        startSession(c.qids, c.name, false, { seqKey: 'ch:' + String(c.id != null ? c.id : idx) });
       };
     });
   }
@@ -368,7 +451,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
         ev.preventDefault();
         ev.stopPropagation();
         const qids = cat.qmap[btn.dataset.catq] || [];
-        startSession(qids, (cat.name || '目录') + ' · 章节练习', false);
+        startSession(qids, (cat.name || '目录') + ' · 章节练习', false, { seqKey: 'cat:' + index + ':' + String(btn.dataset.catq) });
       };
     });
   }
@@ -384,9 +467,22 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
     }
     const list = (randomOrder || st.randomOrder) ? shuffle(list0.slice()) : list0.slice();
     ses = { qids: list, idx: 0, title, exam: false, picks: {}, startTime: Date.now(), submitted: false, kind: opts.kind || '', fromWrong: opts.fromWrong ? '1' : '0' };
+    let resumedPos = -1;
+    if (opts.seqKey && !ses.exam) {
+      ses.seqKey = opts.seqKey;
+      const bm = seqBookmark(opts.seqKey);
+      if (bm) {
+        const ri = seqResumeIndex(list, opts.seqKey);
+        ses.idx = ri;
+        if (list[ri] === bm.qid) resumedPos = ri;
+      }
+    }
     stopExamTimer();
     showView('practice');
     renderQuestion();
+    if (resumedPos >= 0 && opts.silentResume !== true) {
+      toast('已接着上次的位置：第 ' + (resumedPos + 1) + ' / ' + list.length + ' 题');
+    }
   }
   function startExam() {
     const ids = allIds();
@@ -438,6 +534,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
     $('p-fav').querySelector('span').textContent = favOn ? '已收藏' : '收藏';
     $('p-fav').setAttribute('aria-pressed', favOn ? 'true' : 'false');
     $('session-progress-bar').style.width = ((ses.idx + 1) * 100 / ses.qids.length) + '%';
+    seqSaveCurrent();
 
     let html = '';
     if (q.content) html += `<div class="q-stem">${q.content}</div>`;
@@ -815,7 +912,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
   $('sel-bank-mobile').onchange = ev => requestBankSwitch(ev.target.value);
   $('sel-cat').onchange = renderCatTree;
   $('chapter-filter').oninput = renderChapters;
-  $('q-all').onclick = () => startSession(allIds(), '全部顺序练习', false);
+  $('q-all').onclick = () => startSession(allIds(), '全部顺序练习', false, { seqKey: 'all' });
   $('q-rand').onclick = () => startSession(allIds(), '全部随机练习', true);
   $('q-exam').onclick = startExam;
   $('q-wrong').onclick = () => startSession(filterWrong(allIds()), '错题重练', false, { kind: 'wrong', fromWrong: true });
@@ -825,6 +922,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
       st.banks[bank.bankId] = { ans: {}, wrong: {}, fav: {} };
       bs = st.banks[bank.bankId];
       ses = null;
+      if (st.seqPos) delete st.seqPos[bank.bankId];
       persist();
       closeModal('settings-modal');
       showView('home');
@@ -2129,7 +2227,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
       const b1 = ev.target.closest('[data-sp-prac]');
       if (b1) {
         const listEl = (EX.items[bank.bankId] || []).find(x => String(x.id) === String(b1.dataset.spPrac));
-        startSession(specialQidsByItem(b1.dataset.spPrac), (listEl && listEl.type === 'sprint' ? '精选冲刺' : '第3版公开题库') + ' · 顺序练习', false, { kind: (listEl && listEl.type === 'sprint') ? 'sprint' : 'open3' });
+        startSession(specialQidsByItem(b1.dataset.spPrac), (listEl && listEl.type === 'sprint' ? '精选冲刺' : '第3版公开题库') + ' · 顺序练习', false, { kind: (listEl && listEl.type === 'sprint') ? 'sprint' : 'open3', seqKey: 'sp:' + String(b1.dataset.spPrac) });
         return;
       }
       const b2 = ev.target.closest('[data-sp-rand]');

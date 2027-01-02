@@ -73,7 +73,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
     return allIdsCache[bank.bankId];
   }
   function persist() {
-    try { MOBILE_KV.setItem(LS_KEY, JSON.stringify(st)); } catch (e) {}
+    try { if (typeof applyingExternalSync !== 'undefined' && applyingExternalSync) return; MOBILE_KV.setItem(LS_KEY, JSON.stringify(st)); } catch (e) {}
   }
   function bankStore(bankId) {
     if (!st.banks[bankId] || typeof st.banks[bankId] !== 'object') {
@@ -102,6 +102,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
     return bank.questions[it.qid] ? it : null;
   }
   function seqSaveCurrent() {
+    if (typeof applyingExternalSync !== 'undefined' && applyingExternalSync) return;
     if (!ses || ses.exam || !ses.seqKey) return;
     const qid = ses.qids[ses.idx];
     if (!qid) return;
@@ -1102,6 +1103,7 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
   }
   function persistExt(silent) {
     try {
+      if (typeof applyingExternalSync !== 'undefined' && applyingExternalSync) return true;
       const s = JSON.stringify(ext);
       if (s.length > 4800000) {
         if (!silent) toast('本地扩展数据接近浏览器 5MB 上限，请先删除部分笔记图片或在「学习数据」导出备份');
@@ -2402,6 +2404,48 @@ window.__YKT_M_RUN_CLIENTAPP = function clientApp() {
     } catch (e) {}
   }
 
+
+  // ===== 多窗口实时数据互通（同一浏览器默认配置下，普通标签页与 --app 桌面窗口共用本地存储） =====
+  let applyingExternalSync = false;
+  function refreshFromOtherWindow() {
+    applyingExternalSync = true;
+    try {
+      bs = bankStore(bank.bankId);
+      updateV2NavCounts();
+      const modalOpen = MODAL_IDS.some(id => $(id) && !$(id).hidden);
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      if (modalOpen || /INPUT|TEXTAREA|SELECT/.test(activeTag)) return; // 正在弹窗编辑或输入文字时不打断
+      if (!$('view-practice').hidden && ses) {
+        if (ses.exam && !ses.submitted) return; // 未交卷模拟考只合并后台数据，不重绘当前试卷
+        renderQuestion();
+      } else if (!$('view-home').hidden) {
+        renderHome();
+        showHomePanel(currentNav);
+      }
+    } catch (e) {
+    } finally {
+      applyingExternalSync = false;
+    }
+  }
+  window.addEventListener('storage', (ev) => {
+    if (!ev || !ev.key || !ev.newValue) return;
+    try {
+      if (ev.key === LS_KEY) {
+        const next = JSON.parse(ev.newValue);
+        if (!next || typeof next !== 'object' || !next.banks) return;
+        const keepIdx = st.bankIdx;
+        const keepMode = st.mode;
+        Object.keys(st).forEach(k => { delete st[k]; });
+        Object.assign(st, next);
+        st.bankIdx = keepIdx; // 各窗口保持当前所在题库，不随另一窗口切科而跳走
+        st.mode = keepMode;
+        refreshFromOtherWindow();
+      } else if (ev.key === LS_EXT) {
+        ext = loadExt();
+        refreshFromOtherWindow();
+      }
+    } catch (e) {}
+  });
 
   // ===== Initial render =====
   bindV2Events();
